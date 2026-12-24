@@ -44,9 +44,9 @@ class TilePreset:
             ``.eval()``; the encoder does that. Subclasses override the ``create_model`` method instead.
         norm_mean / norm_std: Per-channel input normalization (RGB, 0-1 scale).
         extract_fn: ``fn(model, x) -> features``. When None the features are the CLS token of
-            ``model.forward_features(x)`` (``[:, 0]``), and the model must expose
-            ``patch_embed.proj.kernel_size`` for the ``latent`` output. With an ``extract_fn`` the only output
-            is ``cls`` (= what ``extract_fn`` returns).
+            ``model.forward_features(x)`` (``[:, 0]``), and ``latent`` is the tokens after the first
+            ``model.num_prefix_tokens`` (1 if the model has no such attribute; set it when registers follow the
+            CLS token). With an ``extract_fn`` the only output is ``cls`` (= what ``extract_fn`` returns).
         heads: Extra outputs by name (see ``TileHead``); only without ``extract_fn``.
         default_outputs: Outputs written when the caller does not choose (default ``("cls",)``).
     """
@@ -158,8 +158,8 @@ class TilePreset:
             if name == "cls":
                 out[name] = tokens[:, 0]
             elif name == "latent":
-                latent_size = model.patch_embed.proj.kernel_size[0]
-                out[name] = tokens[:, tokens.shape[1] - latent_size**2 :]
+                # CLS (+ registers) come first; without the attribute only the CLS token is assumed
+                out[name] = tokens[:, getattr(model, "num_prefix_tokens", 1) :]
             else:
                 out[name] = self.heads[name].fn(model, tokens)
         return out
