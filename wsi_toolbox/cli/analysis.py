@@ -1,4 +1,4 @@
-"""Feature-consuming subcommands: cluster, umap, pca, preview, preview-score."""
+"""Feature-consuming subcommands: cluster, umap, pca, preview, preview-score, preview-attention."""
 
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ from pydantic_autocli import param
 from .. import commands
 from ..utils.hdf5_paths import build_cluster_path
 from ..utils.plot import plot_scatter_2d, plot_violin_1d
-from ..wsi_files import resolve_h5_path, resolve_h5_paths
+from ..wsi_files import WSI_EXTENSIONS, resolve_h5_path, resolve_h5_paths
 from ._base import CommonArgs, build_output_path
 
 
@@ -368,3 +368,45 @@ class AnalysisMixin:
 
         if a.open:
             os.system(f"xdg-open {output_path}")
+
+    # ----- preview-attention (saved scores) -----
+    class PreviewAttentionArgs(CommonArgs):
+        input_path: str = param(..., l="--in", s="-i", description="HDF5 or WSI file path")
+        output_dir: str = param("", l="--out", s="-o", description="Output image directory")
+        wsi_path: str = param("", l="--wsi", description="Source WSI (optional when a thumbnail/cache exists)")
+        slide_preset: str = param("titan", description="Slide preset whose saved attention to render")
+        cmap: str = param("jet", l="--cmap", s="-c", description="Matplotlib colormap")
+        alpha: float = param(0.5, description="Heatmap opacity (0 to 1)")
+        normalization: str = param("percentile", choices=["percentile", "minmax"])
+        size: int = param(1024, description="Thumbnail longest side in pixels")
+        overwrite: bool = param(False, s="-O")
+
+    def run_preview_attention(self, a: PreviewAttentionArgs):
+        """Render saved TITAN/FEATHER attention; no inference or model loading."""
+        source = Path(a.input_path)
+        is_wsi = source.suffix.lower() in WSI_EXTENSIONS
+        hdf5_path = resolve_h5_path(a.input_path)
+        command = commands.PreviewAttentionCommand(
+            tile_model=a.model or None,
+            slide_preset=a.slide_preset,
+            cmap=a.cmap,
+            alpha=a.alpha,
+            normalization=a.normalization,
+            size=a.size,
+            overwrite=a.overwrite,
+        )
+        result = command(
+            hdf5_path,
+            output_dir=a.output_dir or None,
+            wsi_path=a.wsi_path or (a.input_path if is_wsi else None),
+            on_progress=self.sink,
+        )
+        if result.self_heads:
+            print(f"✓ Rendered {result.self_heads} self-attention + {result.pool_heads} pooling heads")
+            print(f"  Self-attention overview: {result.self_overview_path}")
+            print(f"  Pooling overview:        {result.pool_overview_path}")
+        else:
+            print(f"✓ Rendered {result.pool_heads} pooling head for {result.slide_preset}")
+            print(f"  Overview: {result.overview_path}")
+        print(f"  HDF5 file:  {result.hdf5_path}")
+        print(f"  HDF5 group: {result.attention_path}")

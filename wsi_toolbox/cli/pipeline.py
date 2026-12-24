@@ -137,6 +137,8 @@ class PipelineMixin:
             "feather-conch15 (conch15 proj), feather-uni (uni), feather-uni2 (uni2)",
         )
         overwrite: bool = param(False, s="-O")
+        with_attention: bool = param(False, description="Also save the attention over the patches (titan, feather-*)")
+        attention_layer: int = param(-1, description="TITAN layer for --with-attention (zero-based; -1: last)")
 
     def run_aggregate(self, a: AggregateArgs):
         """Run a slide-level aggregator (TITAN, PRISM, FEATHER) on tile features."""
@@ -151,6 +153,8 @@ class PipelineMixin:
             tile_model=tile_model,
             device=self.device,
             overwrite=a.overwrite,
+            with_attention=a.with_attention,
+            attention_layer=a.attention_layer,
         )
         result = cmd(hdf5_path, on_progress=self.sink)
         if result.skipped:
@@ -160,3 +164,5 @@ class PipelineMixin:
         print(f"  slide_preset: {result.slide_preset}")
         print(f"  tile_model:   {result.tile_model}")
         print(f"  feature_dim:  {result.feature_dim}")
+        if result.attention_path:
+            print(f"  attention:    {result.attention_path}")

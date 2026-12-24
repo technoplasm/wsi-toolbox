@@ -42,20 +42,42 @@ class FeatherSlideEncoder(nn.Module):
             )
 
     @torch.inference_mode()
-    def encode_slide_from_patch_features(self, features, coords=None, patch_size_lv0=None):
+    def _forward_features(self, features, return_attention=False):
         if features.ndim == 2:
             features = features.unsqueeze(0)
         if features.ndim != 3 or not features.shape[1] or features.shape[-1] != self.feature_dim:
             raise ValueError(f"Expected nonempty FEATHER input (B, N, {self.feature_dim}), got {tuple(features.shape)}")
         if not torch.isfinite(features).all():
             raise ValueError("FEATHER input features must be finite")
-        slide_features, _ = self.model.forward_features(features)
+        slide_features, log_dict = self.model.forward_features(features, return_attention=return_attention)
         expected = (features.shape[0], self.config.embed_dim)
         if slide_features.shape != expected:
             raise RuntimeError(f"Expected FEATHER slide features {expected}, got {tuple(slide_features.shape)}")
         if not torch.isfinite(slide_features).all():
             raise RuntimeError("FEATHER returned non-finite slide features")
+        return slide_features, log_dict
+
+    def encode_slide_from_patch_features(self, features, coords=None, patch_size_lv0=None):
+        slide_features, _ = self._forward_features(features)
         return slide_features
+
+    @torch.inference_mode()
+    def encode_slide_with_attention(self, features):
+        """Return the embedding, raw ABMIL logits and normalized pooling weights.
+
+        Attention has shape (B, 1, N), in input patch order. MIL-Lab's
+        log_dict['attention'] contains pre-softmax logits, not probabilities.
+        FEATHER has one pooling head and no CLS token.
+        """
+        slide_features, log_dict = self._forward_features(features, return_attention=True)
+        logits = log_dict.get("attention")
+        n_patches = features.shape[-2]
+        expected = (slide_features.shape[0], 1, n_patches)
+        if not isinstance(logits, torch.Tensor) or logits.shape != expected:
+            raise RuntimeError(f"Expected FEATHER attention logits {expected}")
+        if not torch.isfinite(logits).all():
+            raise RuntimeError("FEATHER returned non-finite attention logits")
+        return slide_features, logits, logits.float().softmax(dim=-1)
 
 
 def create_feather_model(preset: str):

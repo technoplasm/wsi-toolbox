@@ -21,6 +21,8 @@ from .preview import PreviewClustersCommand as PreviewClustersCommand
 from .preview import PreviewLatentClusterCommand as PreviewLatentClusterCommand
 from .preview import PreviewLatentPCACommand as PreviewLatentPCACommand
 from .preview import PreviewScoresCommand as PreviewScoresCommand
+from .preview_attention import PreviewAttentionCommand as PreviewAttentionCommand
+from .preview_attention import PreviewAttentionResult as PreviewAttentionResult
 from .pyramid import PyramidCommand as PyramidCommand
 from .pyramid import PyramidError as PyramidError
 from .pyramid import PyramidInfo as PyramidInfo

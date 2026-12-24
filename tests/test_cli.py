@@ -19,6 +19,7 @@ SUBCOMMANDS = [
     "pca",
     "preview",
     "preview-score",
+    "preview-attention",
     "show",
     "dzi",
     "pyramid",

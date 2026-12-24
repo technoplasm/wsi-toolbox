@@ -4,8 +4,103 @@ Plotting utilities for 2D scatter plots and 1D violin plots
 
 import numpy as np
 from matplotlib import pyplot as plt
+from PIL import Image, ImageDraw
 
 from ..common import _get_cluster_color
+
+
+def normalize_attention_scores(scores: np.ndarray, normalization: str = "percentile") -> np.ndarray:
+    """Scale one head for display, leaving the original probabilities untouched."""
+    scores = np.asarray(scores, dtype=np.float64)
+    if scores.ndim != 1 or not scores.size or not np.isfinite(scores).all():
+        raise ValueError("scores must be a nonempty, finite one-dimensional array")
+    if normalization not in ("percentile", "minmax"):
+        raise ValueError("normalization must be 'percentile' or 'minmax'")
+    if np.ptp(scores) == 0:
+        return np.full(scores.shape, 0.5)
+    if normalization == "minmax":
+        return (scores - scores.min()) / np.ptp(scores)
+    _, inverse, counts = np.unique(scores, return_inverse=True, return_counts=True)
+    # Average ranks for ties, with the lowest/highest ranks mapped to 0/1.
+    ranks = (counts.cumsum() - (counts + 1) / 2) / (scores.size - 1)
+    return ranks[inverse]
+
+
+def render_attention_heatmap(
+    thumbnail: Image.Image,
+    coords: np.ndarray,
+    scores: np.ndarray,
+    patch_size: float,
+    source_size: tuple[float, float],
+    cmap_name: str = "jet",
+    alpha: float = 0.5,
+    normalization: str = "percentile",
+) -> Image.Image:
+    """Overlay patch footprints using the plotting module's Matplotlib colormaps.
+
+    Coordinates, patch_size and source_size must use the same coordinate system.
+    Pixels outside the supplied patches retain the original thumbnail.
+    """
+    if not 0 <= alpha <= 1:
+        raise ValueError("alpha must be between 0 and 1")
+    coords = np.asarray(coords)
+    if coords.shape != (len(scores), 2) or not np.isfinite(coords).all():
+        raise ValueError("coords must be a finite (N, 2) array matching scores")
+    if patch_size <= 0 or min(source_size) <= 0:
+        raise ValueError("patch_size and source dimensions must be positive")
+    values = normalize_attention_scores(scores, normalization)
+    colors = plt.get_cmap(cmap_name)(values, bytes=True)
+    colors[:, 3] = round(alpha * 255)
+    base = thumbnail.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    scale = np.asarray(base.size) / np.asarray(source_size)
+    for coord, color in zip(coords, colors):
+        left, top = np.floor(coord * scale).astype(int)
+        right, bottom = np.ceil((coord + patch_size) * scale).astype(int)
+        left, top = max(0, left), max(0, top)
+        right, bottom = min(base.width, right), min(base.height, bottom)
+        if right > left and bottom > top:
+            draw.rectangle((left, top, right - 1, bottom - 1), fill=tuple(color))
+    return Image.alpha_composite(base, overlay).convert("RGB")
+
+
+def plot_attention_overview(
+    thumbnail: Image.Image,
+    self_heatmaps: list[Image.Image],
+    pool_heatmaps: list[Image.Image],
+    layer: int | None,
+    cmap_name: str = "jet",
+    normalization: str = "percentile",
+    pool_label: str = "Pool",
+):
+    """Make paper-style rows: original WSI followed by up to four head heatmaps."""
+    heads_per_row = min(4, max(len(self_heatmaps), len(pool_heatmaps)))
+    ncols = 1 + heads_per_row
+    nrows = (len(self_heatmaps) + 3) // 4 + (len(pool_heatmaps) + 3) // 4
+    fig, axes = plt.subplots(nrows, ncols, figsize=(3 * ncols, 3 * nrows), squeeze=False, layout="constrained")
+    for ax in axes.flat:
+        ax.set_axis_off()
+    row = 0
+    self_label = "Self" if layer is None else f"Self L{layer + 1}"
+    for maps, prefix in ((self_heatmaps, self_label), (pool_heatmaps, pool_label)):
+        for start in range(0, len(maps), 4):
+            axes[row, 0].imshow(thumbnail)
+            axes[row, 0].set_title("WSI")
+            for col, image in enumerate(maps[start : start + 4], start=1):
+                axes[row, col].imshow(image)
+                axes[row, col].set_title(f"{prefix} H{start + col}")
+            row += 1
+    label = "Within-head percentile" if normalization == "percentile" else "Within-head min–max"
+    fig.colorbar(
+        plt.cm.ScalarMappable(norm=plt.Normalize(0, 1), cmap=plt.get_cmap(cmap_name)),
+        ax=axes.ravel().tolist(),
+        orientation="horizontal",
+        fraction=0.02,
+        pad=0.02,
+        label=label,
+    )
+    return fig
 
 
 def plot_scatter_2d(

@@ -454,6 +454,16 @@ wt.AggregateCommand(slide_preset='prism', tile_model='virchow_2560')('sample.h5'
 TITAN requires `conch15_768/features` (run `wt extract --preset conch15 --outputs proj -S 512` first), PRISM
 `virchow_2560/features` (`wt extract --preset virchow --outputs concat -S 224`).
 
+`--with-attention` (TITAN, FEATHER) also saves the attention over the patches, from the same forward pass, for
+`preview-attention`:
+
+```bash
+wt aggregate -i sample.h5 --with-attention                       # last layer; --attention-layer 0 is the first
+wt aggregate -i sample.h5 --slide-preset feather-uni2 --with-attention
+```
+
+An embedding saved without attention is computed again together with it. Another layer than the saved one needs `-O`, and `-O` without `--with-attention` removes the saved attention.
+
 ---
 
 ### cluster
@@ -543,6 +553,31 @@ cmd = wt.PCACommand(model='uni2', n_components=1, scaler='minmax')
 result = cmd(['sample.h5'])
 # result.target_path → 'uni2/default/pca1'
 ```
+
+---
+
+### preview-attention
+
+Draw the attention saved by `wt aggregate --with-attention`. No model is loaded and the HDF5 file is only read, so
+display settings can be changed without running the model again.
+
+| CLI | Python |
+|-----|--------|
+| `wt preview-attention -i sample.h5` | `PreviewAttentionCommand()('sample.h5')` |
+
+```bash
+wt preview-attention -i sample.h5 -o out/attention
+wt preview-attention -i sample.h5 --slide-preset feather-uni2 --cmap viridis --normalization minmax
+```
+
+- TITAN: 12 self-attention heads (CLS token to patches, in the layer chosen at `aggregate`) and 8 heads of the
+  contrastive pooler: `self_head_XX.png`, `pool_head_XX.png`, `self_overview.png`, `pool_overview.png`.
+- FEATHER: its single ABMIL head: `pool_head_01.png`, `overview.png`.
+- `thumbnail.png` and `metadata.json` (preset, layer, display settings) are written next to them.
+
+The colors are scaled per head, by percentile rank unless `--normalization minmax`; they are not comparable between
+heads. These are aggregation weights, not an attribution to a class. The thumbnail comes from the WSI (`--wsi`, or the
+one next to the file), else from `cache/{patch_size}`.
 
 ---
 
@@ -740,7 +775,12 @@ Features are stored under `{model}/`. `model` (the storage key) defaults to the 
 ├── latent_features            # [N, L, D] optional (--outputs cls,latent)
 ├── aggregates/                # slide-level aggregator outputs
 │   └── {slide_preset}/
-│       └── feature            # [D_slide]
+│       ├── feature            # [D_slide]
+│       └── attention/         # optional (--with-attention); attrs: patch_size, layer (TITAN)
+│           ├── coordinates         # [N, 2] the patches the scores belong to
+│           ├── self_attention      # [12, N] TITAN; the CLS token's own weight is in self_cls_attention [12]
+│           ├── pool_attention      # [8, N] TITAN (pool_cls_attention [8]), [1, N] FEATHER (sums to 1)
+│           └── pool_attention_logits  # [1, N] FEATHER, before the softmax
 └── {namespace}/               # analysis results (see below)
 ```
 

@@ -16,8 +16,8 @@ pip install wsi-toolbox
 | Version | `__version__` |
 | Defaults | `Defaults`, `defaults`, `get_defaults`, `set_default_preset`, `set_default_device`, `set_default_progress`, `set_default_cluster_cmap`, `set_verbose`, `resolve_preset`, `resolve_devices` |
 | Progress | `ProgressEvent`, `ProgressSink`, `Reporter`, `Cancelled`, `UNSET`, `TqdmSink`, `RichSink`, `StreamlitSink`, `LoggingSink`, `MultiSink`, `NullSink`, `resolve_sink` |
-| Commands | `CacheCommand`, `Wsi2HDF5Command` (deprecated alias), `FeatureExtractionCommand` (+ `TileEncoder`, `ACCEL_NAMES`), `AggregateCommand`, `ClusteringCommand`, `ClusterWithUmapCommand`, `UmapCommand`, `PCACommand`, `BasePreviewCommand`, `PreviewClustersCommand`, `PreviewScoresCommand`, `PreviewLatentPCACommand`, `PreviewLatentClusterCommand`, `ShowCommand`, `DziCommand`, `PyramidCommand` (+ `PyramidError`, `read_pyramid_info`; `VipsError` / `vips_available` kept as old names) |
-| Result types | `CacheResult`, `Wsi2HDF5Result` (deprecated alias), `FeatureExtractResult`, `AggregateResult`, `ClusteringResult`, `ClusterWithUmapResult`, `UmapResult`, `PCAResult`, `ShowResult`, `DziResult`, `PyramidInfo`, `PyramidResult` |
+| Commands | `CacheCommand`, `Wsi2HDF5Command` (deprecated alias), `FeatureExtractionCommand` (+ `TileEncoder`, `ACCEL_NAMES`), `AggregateCommand`, `ClusteringCommand`, `ClusterWithUmapCommand`, `UmapCommand`, `PCACommand`, `BasePreviewCommand`, `PreviewClustersCommand`, `PreviewScoresCommand`, `PreviewLatentPCACommand`, `PreviewLatentClusterCommand`, `PreviewAttentionCommand`, `ShowCommand`, `DziCommand`, `PyramidCommand` (+ `PyramidError`, `read_pyramid_info`; `VipsError` / `vips_available` kept as old names) |
+| Result types | `CacheResult`, `Wsi2HDF5Result` (deprecated alias), `FeatureExtractResult`, `AggregateResult`, `ClusteringResult`, `ClusterWithUmapResult`, `UmapResult`, `PCAResult`, `PreviewAttentionResult`, `ShowResult`, `DziResult`, `PyramidInfo`, `PyramidResult` |
 | WSI files | `WSIFile`, `PyramidalWSIFile`, `NativeLevel`, `OpenSlideFile`, `PyramidalTiffFile`, `ISyntaxFile`, `StandardImage`, `create_wsi_file`, `find_wsi_for_h5` |
 | DZI serving | `DziGenerator`, `DziLayout`, `DziTileNotFound`, `encode_tile` |
 | Region reads | `read_region_at_mpp` |
@@ -255,16 +255,22 @@ presets are uv-only (not in the PyPI package).
 | `feather-uni2` | `('uni2', 'cls')` | 512, no coordinates |
 
 ```python
-wt.AggregateCommand(slide_preset: str, tile_model: str, device: str | None = None, overwrite=False)
+wt.AggregateCommand(slide_preset: str, tile_model: str, device: str | None = None, overwrite=False,
+                    with_attention=False, attention_layer=-1)
 cmd(hdf5_path: str, *, on_progress=UNSET, should_cancel=None) -> AggregateResult
 ```
 
-`AggregateResult`: `slide_preset`, `tile_model`, `target_path`, `feature_dim`, `n_patches`, `skipped`. Use
+`AggregateResult`: `slide_preset`, `tile_model`, `target_path`, `feature_dim`, `n_patches`, `skipped`, `attention_path`, `attention_layer`. Use
 `wsi_toolbox.presets.slide.resolve_tile_model(hdf5_path, slide_preset)` to find the compatible `tile_model`
 automatically (raises when 0 or more than one group is compatible). The model runs in float32 on one device; the
 command calls `aggregate_slide(slide_preset, model, features, coords, patch_size_lv0)` (see Presets).
 
 A FEATHER preset raises `ValueError` for features of another tile encoder.
+
+`with_attention=True` (`'titan'`, `'feather-*'`; `ValueError` for `'prism'`) saves the attention over the patches in
+`{tile_model}/aggregates/{slide_preset}/attention`, from the forward pass that gives the embedding (layout in
+README.md). `attention_layer` is TITAN's self-attention layer, zero-based. A file with only the embedding is computed
+again; saved attention of another layer raises `ValueError` unless `overwrite=True`.
 
 ### ClusteringCommand
 
@@ -339,6 +345,23 @@ wt.PreviewScoresCommand(...)(hdf5_path, score_name='pca1', namespace='default', 
 wt.PreviewLatentPCACommand(..., seed=42)(hdf5_path, alpha=0.5)                                   # seed: the PCA
 wt.PreviewLatentClusterCommand(...)(hdf5_path, alpha=0.5)
 ```
+
+### PreviewAttentionCommand
+
+Heatmaps of the attention saved by `AggregateCommand(with_attention=True)`. Loads no model; the file is only read.
+**CLI:** `wt preview-attention`.
+
+```python
+wt.PreviewAttentionCommand(tile_model: str | None = None,       # None -> the only group with saved attention
+                           cmap='jet', alpha=0.5, normalization='percentile',   # or 'minmax'
+                           size=1024, overwrite=False, slide_preset='titan')
+cmd(hdf5_path: str, output_dir=None, wsi_path=None, *, on_progress=UNSET, should_cancel=None) -> PreviewAttentionResult
+```
+
+`PreviewAttentionResult`: `output_dir`, `overview_path`, `self_overview_path` (None for FEATHER), `pool_overview_path`,
+`thumbnail_path`, `hdf5_path`, `attention_path`, `n_patches`, `self_heads`, `pool_heads`, `layer`, `slide_preset`. A
+non-empty output directory needs `overwrite=True`. `{tile_model}/thumbnail` (RGB, attr `source_size=(width, height)` in
+the units of the coordinates) is used when there is no WSI, before the patch cache.
 
 ### ShowCommand
 
