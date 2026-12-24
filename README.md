@@ -320,7 +320,8 @@ cmd('sample.h5', wsi_path='sample.ndpi')
 ```
 
 With `extract_fn=None` the module must expose `forward_features(x)` returning `(B, 1 + tokens, dim)` with the CLS
-token first, and `patch_embed.proj.kernel_size` (used for the `latent` output). For any other interface give
+token first. If register tokens follow the CLS token, it must also expose `num_prefix_tokens` (CLS + registers;
+default 1), which the `latent` output skips. For any other interface give
 `extract_fn=lambda model, x: ...` returning the `(B, dim)` features; the only output is then `cls`.
 
 Extra outputs from the same forward pass are heads: `heads={'proj': wt.TileHead(key_suffix='_proj', fn=lambda

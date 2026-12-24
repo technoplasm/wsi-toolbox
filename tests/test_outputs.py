@@ -2,6 +2,7 @@
 resolution. CPU only, no downloads."""
 
 import os
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -81,6 +82,15 @@ def test_preset_outputs_and_call(head_preset):
     assert out["proj"].shape == (2, PROJ_DIM)
     assert head_preset.output_names == ("cls", "latent", "proj")
     assert head_preset.resolve_outputs(["proj", "cls", "proj"]) == ("cls", "proj")
+
+
+@pytest.mark.parametrize("n_patches", [64, 196, 256, 361])  # e.g. 14 px tokens at 112 / 196 / 224 / 256 px
+@pytest.mark.parametrize("attrs, prefix", [({}, 1), ({"num_prefix_tokens": 1}, 1), ({"num_prefix_tokens": 9}, 9)])
+def test_latent_is_all_patch_tokens(head_preset, attrs, prefix, n_patches):
+    tokens = torch.randn(2, prefix + n_patches, 4)
+    model = SimpleNamespace(forward_features=lambda x: tokens, **attrs)
+    latent = head_preset.outputs(model, None, ("cls", "latent"))["latent"]
+    assert torch.equal(latent, tokens[:, prefix:])
 
 
 def test_invalid_outputs_raise(head_preset, extract_preset):
