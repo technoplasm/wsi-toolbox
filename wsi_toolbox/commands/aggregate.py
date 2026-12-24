@@ -1,7 +1,7 @@
 """Slide-level aggregation command.
 
 Loads tile features+coordinates from a tile-preset group and runs a slide-level
-aggregator (TITAN, PRISM) to produce one vector per WSI. Writes the result to:
+aggregator (TITAN, PRISM, FEATHER) to produce one vector per WSI. Writes the result to:
 
     {tile_model}/aggregates/{slide_preset}/feature
 """
@@ -15,7 +15,7 @@ import torch
 from pydantic import BaseModel
 
 from ..common import resolve_devices
-from ..presets.slide import SLIDE_PRESET_NAMES, aggregate_slide, create_slide_preset_model
+from ..presets.slide import SLIDE_PRESET_NAMES, aggregate_slide, check_tile_source, create_slide_preset_model
 from ..progress import UNSET, ProgressSink, Reporter, Unset
 from ..utils import safe_del
 from ._base import make_reporter
@@ -44,7 +44,7 @@ class AggregateCommand:
     ):
         """
         Args:
-            slide_preset: Slide aggregator preset ("titan", "prism")
+            slide_preset: Slide aggregator preset ("titan", "prism", "feather-conch15", "feather-uni", "feather-uni2")
             tile_model: HDF5 storage key for the tile features to aggregate.
                 Resolve compatibility/availability at the call site (see
                 ``wsi_toolbox.presets.slide.resolve_tile_model``).
@@ -99,6 +99,7 @@ class AggregateCommand:
                     skipped=True,
                 )
 
+            check_tile_source(tile_grp, self.slide_preset)
             features = tile_grp["features"][:]
             coords = tile_grp["coordinates"][:]
             patch_size_lv0 = int(tile_grp.attrs["patch_size"])

@@ -63,10 +63,17 @@ neither `trust_remote_code` nor network access once the weights are in the HF ca
 |-------|-------------|-----|-------------|
 | `titan` | `conch15` output `proj` (e.g. `conch15_768`) | 768 | [MahmoodLab/TITAN](https://huggingface.co/MahmoodLab/TITAN) |
 | `prism` | `virchow` output `concat` (e.g. `virchow_2560`) | 1280 | [paige-ai/Prism](https://huggingface.co/paige-ai/Prism) |
+| `feather-conch15` | `conch15` output `proj` (e.g. `conch15_768`) | 512 | [FEATHER-24K CONCH v1.5](https://huggingface.co/MahmoodLab/abmil.base.conch_v15.pc108-24k) |
+| `feather-uni` | `uni` | 512 | [FEATHER-24K UNI](https://huggingface.co/MahmoodLab/abmil.base.uni.pc108-24k) |
+| `feather-uni2` | `uni2` | 512 | [FEATHER-24K UNI2](https://huggingface.co/MahmoodLab/abmil.base.uni_v2.pc108-24k) |
 
 PRISM's slide embedding is its Perceiver resampler's output (`image_embedding`, no coordinates); only that part is
 built (in plain torch, weights from `model.safetensors`; the repo's remote code does not load under transformers 5),
 so it needs no `trust_remote_code` and runs with `HF_HUB_OFFLINE=1` once the weights are cached.
+
+FEATHER-24K is the pretrained ABMIL aggregator of [MIL-Lab](https://github.com/mahmoodlab/MIL-Lab), one model per tile
+encoder. The slide embedding is `forward_features`, before the classification head; coordinates are not used. Features
+of another encoder are refused, because the feature dim alone does not tell encoders apart.
 
 ### Preset vs model
 
@@ -411,7 +418,7 @@ stops; `-O` rewrites all of them.
 
 ### aggregate
 
-Run a slide-level aggregator (TITAN, PRISM; `--slide-preset`, default `titan`) on tile features to produce a single
+Run a slide-level aggregator (TITAN, PRISM, FEATHER; `--slide-preset`, default `titan`) on tile features to produce a single
 slide embedding.
 
 | CLI | Python |
@@ -429,6 +436,9 @@ wt aggregate -i sample.h5 -M conch15_768
 
 # PRISM: scans for preset virchow, output concat (virchow_2560)
 wt aggregate -i sample.h5 --slide-preset prism
+
+# FEATHER: the variant of the tile encoder
+wt aggregate -i sample.h5 --slide-preset feather-uni2
 ```
 
 ```python

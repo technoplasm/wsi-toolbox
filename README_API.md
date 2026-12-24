@@ -242,7 +242,7 @@ partial cache is removed.
 
 ### AggregateCommand
 
-Run a slide-level aggregator (`'titan'`, `'prism'`) over tile features, writing
+Run a slide-level aggregator (`'titan'`, `'prism'`, `'feather-*'`) over tile features, writing
 `{tile_model}/aggregates/{slide_preset}/feature`. **CLI:** `wt aggregate` (`--slide-preset`, default `titan`). Slide
 presets are uv-only (not in the PyPI package).
 
@@ -250,6 +250,9 @@ presets are uv-only (not in the PyPI package).
 |---|---|---|
 | `titan` | `('conch15', 'proj')` (e.g. `conch15_768`; patches 512 px at 0.5 mpp) | 768, uses the coordinates and `patch_size` |
 | `prism` | `('virchow', 'concat')` (e.g. `virchow_2560`; patches 224 px at 0.5 mpp) | 1280 (`image_embedding`), no coordinates |
+| `feather-conch15` | `('conch15', 'proj')` | 512, no coordinates |
+| `feather-uni` | `('uni', 'cls')` | 512, no coordinates |
+| `feather-uni2` | `('uni2', 'cls')` | 512, no coordinates |
 
 ```python
 wt.AggregateCommand(slide_preset: str, tile_model: str, device: str | None = None, overwrite=False)
@@ -260,6 +263,8 @@ cmd(hdf5_path: str, *, on_progress=UNSET, should_cancel=None) -> AggregateResult
 `wsi_toolbox.presets.slide.resolve_tile_model(hdf5_path, slide_preset)` to find the compatible `tile_model`
 automatically (raises when 0 or more than one group is compatible). The model runs in float32 on one device; the
 command calls `aggregate_slide(slide_preset, model, features, coords, patch_size_lv0)` (see Presets).
+
+A FEATHER preset raises `ValueError` for features of another tile encoder.
 
 ### ClusteringCommand
 
@@ -470,14 +475,14 @@ PRESET_EXTRACT_FN: dict[str, Callable[[model, x], features]]
 # presets whose default features are not forward_features(x)[:, 0]: {'conch15_768', 'kaiko-midnight'}
 
 # Slide-level aggregators (uv-only)
-SLIDE_PRESET_NAMES: list[str]                           # ['titan', 'prism']
+SLIDE_PRESET_NAMES: list[str]                           # ['titan', 'prism', 'feather-conch15', 'feather-uni', 'feather-uni2']
 SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]]
-# {'titan': (('conch15', 'proj'),), 'prism': (('virchow', 'concat'),)} — (tile preset, output) pairs
+# {'titan': (('conch15', 'proj'),), 'prism': (('virchow', 'concat'),), ...} — (tile preset, output) pairs
 # (was {'titan': ('conch15_768',)}); groups without an 'output' attr (older files) are read as
 # preset='conch15_768' -> ('conch15', 'proj'), anything else -> (preset, 'cls')
 create_slide_preset_model(name: str)   # bare model (not on a device, not .eval()); 'prism' -> PerceiverResampler
 aggregate_slide(name: str, model, features, coords, patch_size_lv0: int) -> Tensor
-# (B, N, D) features, (B, N, 2) coords -> (B, D_slide); PRISM ignores coords / patch_size_lv0
+# (B, N, D) features, (B, N, 2) coords -> (B, D_slide); PRISM and FEATHER ignore coords / patch_size_lv0
 ```
 
 PRISM (`wsi_toolbox.presets.slide.prism`) is only its Perceiver resampler, rebuilt in plain torch (the HF remote
