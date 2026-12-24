@@ -133,12 +133,13 @@ class PipelineMixin:
         slide_preset: str = param(
             "titan",
             l="--slide-preset",
-            description="Slide-level aggregator preset: titan (conch15 proj), prism (virchow concat)",
+            description="Slide-level aggregator preset: titan (conch15 proj), prism (virchow concat), "
+            "feather-conch15 (conch15 proj), feather-uni (uni), feather-uni2 (uni2)",
         )
         overwrite: bool = param(False, s="-O")
 
     def run_aggregate(self, a: AggregateArgs):
-        """Run a slide-level aggregator (TITAN, PRISM) on tile features."""
+        """Run a slide-level aggregator (TITAN, PRISM, FEATHER) on tile features."""
         hdf5_path = resolve_h5_path(a.input_path)
         tile_model = resolve_tile_model(
             hdf5_path,
