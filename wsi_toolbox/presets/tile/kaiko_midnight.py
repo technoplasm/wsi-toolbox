@@ -16,13 +16,6 @@ from transformers import Dinov2Model
 HF_REPO = "kaiko-ai/midnight"
 
 
-class _PatchEmbed:
-    """Minimal patch embed proxy for pipeline compatibility."""
-
-    def __init__(self, proj: nn.Module):
-        self.proj = proj
-
-
 class KaikoMidnightModel(nn.Module):
     """Wrapper around the transformers Dinov2Model of Midnight-12k."""
 
@@ -33,10 +26,6 @@ class KaikoMidnightModel(nn.Module):
     @property
     def num_features(self) -> int:
         return 2 * self.trunk.config.hidden_size
-
-    @property
-    def patch_embed(self):
-        return _PatchEmbed(self.trunk.embeddings.patch_embeddings.projection)
 
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         return self.trunk(pixel_values=x).last_hidden_state  # [B, 1+N, D]

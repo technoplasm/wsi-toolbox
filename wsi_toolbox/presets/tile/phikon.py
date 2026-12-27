@@ -14,13 +14,6 @@ PHIKON_REPOS = {
 }
 
 
-class _PatchEmbed:
-    """Minimal patch embed proxy for pipeline compatibility."""
-
-    def __init__(self, proj: nn.Module):
-        self.proj = proj
-
-
 class PhikonModel(nn.Module):
     """Wrapper around Phikon / Phikon-v2 for pipeline compatibility."""
 
@@ -39,10 +32,6 @@ class PhikonModel(nn.Module):
     @property
     def num_features(self) -> int:
         return self.trunk.config.hidden_size
-
-    @property
-    def patch_embed(self):
-        return _PatchEmbed(self.trunk.embeddings.patch_embeddings.projection)
 
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         outputs = self.trunk(pixel_values=x, **self._forward_kwargs)

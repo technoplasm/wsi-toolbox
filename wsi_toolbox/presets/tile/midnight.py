@@ -21,10 +21,6 @@ class MidnightModel(nn.Module):
     def num_features(self) -> int:
         return self.trunk.embed_dim
 
-    @property
-    def patch_embed(self):
-        return self.trunk.patch_embed
-
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         # Resize to nearest multiple of patch_size (14) if needed
         _, _, h, w = x.shape

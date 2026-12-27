@@ -66,10 +66,6 @@ class CONCHVisionTower(nn.Module):
     def num_features(self) -> int:
         return self.trunk.num_features
 
-    @property
-    def patch_embed(self):
-        return self.trunk.patch_embed
-
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         return self.trunk.forward_features(x)
 
