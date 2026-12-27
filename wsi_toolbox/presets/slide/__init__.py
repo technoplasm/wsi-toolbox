@@ -6,6 +6,7 @@ Each preset's module is imported on first use (TITAN and FEATHER pull in transfo
 """
 
 import logging
+from dataclasses import dataclass
 
 import h5py
 import torch
@@ -15,24 +16,42 @@ from ..tile import canonical_tile_source
 logger = logging.getLogger(__name__)
 
 
-SLIDE_PRESET_NAMES = [
-    "titan",
-    "prism",
-    "feather-conch15",
-    "feather-uni",
-    "feather-uni2",
-]
+@dataclass(frozen=True)
+class SlidePreset:
+    """What callers need to know about a slide preset without importing its module.
 
-# Tile-preset compatibility: which tile feature spaces each slide preset accepts, as (tile preset, output).
-# A group written before the ``output`` attr existed is mapped with ``canonical_tile_source`` first, so the
-# old ``preset="conch15_768"`` groups count as ("conch15", "proj").
-SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]] = {
-    "titan": (("conch15", "proj"),),
-    "prism": (("virchow", "concat"),),
-    "feather-conch15": (("conch15", "proj"),),
-    "feather-uni": (("uni", "cls"),),
-    "feather-uni2": (("uni2", "cls"),),
+    Attributes:
+        module: The module of this package that builds and runs the model (``"titan"``, ``"prism"``, ``"feather"``).
+        tile_sources: Tile feature spaces it accepts, as (tile preset, output) pairs. A group written before the
+            ``output`` attr existed is mapped with ``canonical_tile_source`` first, so the old
+            ``preset="conch15_768"`` groups count as ("conch15", "proj").
+        strict_sources: Refuse features of any other source (``check_tile_source``). The other presets only warn.
+    """
+
+    module: str
+    tile_sources: tuple[tuple[str, str], ...]
+    strict_sources: bool = False
+
+
+SLIDE_PRESETS: dict[str, SlidePreset] = {
+    "titan": SlidePreset("titan", (("conch15", "proj"),)),
+    "prism": SlidePreset("prism", (("virchow", "concat"),)),
+    "feather-conch15": SlidePreset("feather", (("conch15", "proj"),), strict_sources=True),
+    "feather-uni": SlidePreset("feather", (("uni", "cls"),), strict_sources=True),
+    "feather-uni2": SlidePreset("feather", (("uni2", "cls"),), strict_sources=True),
 }
+
+SLIDE_PRESET_NAMES = list(SLIDE_PRESETS)
+SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]] = {
+    name: spec.tile_sources for name, spec in SLIDE_PRESETS.items()
+}
+
+
+def _get_preset(name: str) -> SlidePreset:
+    spec = SLIDE_PRESETS.get(name)
+    if spec is None:
+        raise ValueError(f"Invalid slide preset: {name}. Must be one of {SLIDE_PRESET_NAMES}")
+    return spec
 
 
 def _group_source(grp: h5py.Group) -> tuple[str, str]:
@@ -43,19 +62,19 @@ def _group_source(grp: h5py.Group) -> tuple[str, str]:
 
 
 def check_tile_source(grp: h5py.Group, slide_preset: str) -> None:
-    """Refuse tile features of another encoder for the FEATHER presets.
+    """Refuse tile features of another encoder for the presets with ``strict_sources`` (FEATHER).
 
     The feature dim does not tell the encoders apart (``uni`` and ``conch15`` cls are both 1024), and FEATHER would
     return a plausible-looking vector for the wrong one.
 
     Raises:
-        ValueError: the group's (preset, output) is not a source of a FEATHER ``slide_preset``.
+        ValueError: the group's (preset, output) is not a source of such a ``slide_preset``.
     """
-    allowed = SLIDE_PRESET_TILE_SOURCES.get(slide_preset, ())
+    spec = SLIDE_PRESETS.get(slide_preset)
     source = _group_source(grp)
-    if slide_preset.startswith("feather-") and source not in allowed:
+    if spec is not None and spec.strict_sources and source not in spec.tile_sources:
         raise ValueError(
-            f"Slide preset '{slide_preset}' requires tile features with (preset, output) in {allowed}, "
+            f"Slide preset '{slide_preset}' requires tile features with (preset, output) in {spec.tile_sources}, "
             f"but '{grp.name.strip('/')}' has {source}"
         )
 
@@ -65,20 +84,18 @@ def create_slide_preset_model(preset: str):
 
     Returns the bare model (caller is responsible for .to(device).eval()).
     """
-    if preset == "titan":
+    module = _get_preset(preset).module
+    if module == "titan":
         from .titan import create_titan_model  # noqa: PLC0415
 
         return create_titan_model()
-    if preset == "prism":
+    if module == "prism":
         from .prism import create_prism_model  # noqa: PLC0415
 
         return create_prism_model()
-    if preset.startswith("feather-") and preset in SLIDE_PRESET_NAMES:
-        from .feather import create_feather_model  # noqa: PLC0415
+    from .feather import create_feather_model  # noqa: PLC0415
 
-        return create_feather_model(preset)
-
-    raise ValueError(f"Invalid slide preset: {preset}. Must be one of {SLIDE_PRESET_NAMES}")
+    return create_feather_model(preset)
 
 
 def aggregate_slide(preset: str, model, features: torch.Tensor, coords: torch.Tensor, patch_size_lv0: int):
@@ -93,14 +110,13 @@ def aggregate_slide(preset: str, model, features: torch.Tensor, coords: torch.Te
         patch_size_lv0: Patch side length in the pixels of ``coords``, the group's ``patch_size`` attr (used by
             TITAN, ignored by PRISM and FEATHER).
     """
-    if preset == "titan":
+    module = _get_preset(preset).module
+    if module == "titan":
         from .titan import aggregate  # noqa: PLC0415
-    elif preset == "prism":
+    elif module == "prism":
         from .prism import aggregate  # noqa: PLC0415
-    elif preset.startswith("feather-") and preset in SLIDE_PRESET_NAMES:
-        from .feather import aggregate  # noqa: PLC0415
     else:
-        raise ValueError(f"Invalid slide preset: {preset}. Must be one of {SLIDE_PRESET_NAMES}")
+        from .feather import aggregate  # noqa: PLC0415
     return aggregate(model, features, coords, patch_size_lv0)
 
 
@@ -114,7 +130,7 @@ def resolve_tile_model(
     Args:
         hdf5_path: Path to the HDF5 file to scan.
         slide_preset: Name of the slide aggregator (e.g., "titan").
-        explicit: When set, return as-is (just warn if attrs/preset mismatches; ValueError for FEATHER).
+        explicit: When set, return as-is (just warn if attrs/preset mismatches; ValueError with ``strict_sources``).
             When None, scan top-level groups in the file for one whose
             (attrs["preset"], attrs["output"]) is in the compatible-source list for slide_preset
             (old groups without ``output``: ``preset="conch15_768"`` counts as ``("conch15", "proj")``).
@@ -125,7 +141,7 @@ def resolve_tile_model(
     Raises:
         RuntimeError: 0 compatible groups (need to extract first), or
             multiple groups (user must specify --model).
-        ValueError: ``explicit`` holds features of another encoder than a FEATHER preset's.
+        ValueError: ``explicit`` holds features of another encoder than a ``strict_sources`` preset's.
     """
     if slide_preset not in SLIDE_PRESET_NAMES:
         raise ValueError(f"Unknown slide preset: {slide_preset}. Must be one of {SLIDE_PRESET_NAMES}")

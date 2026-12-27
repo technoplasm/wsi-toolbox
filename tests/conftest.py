@@ -3,10 +3,14 @@
 No GPU, no model downloads.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import tifffile
+import torch
 from PIL import Image
+from torch import nn
 
 import wsi_toolbox as wt
 from wsi_toolbox.presets.tile import TilePreset
@@ -133,3 +137,23 @@ def pyramid_tiff(tmp_path) -> str:
 def odd_pyramid_tiff(tmp_path) -> str:
     """Odd-sized pyramid: native levels are a pixel short of the DZI levels (floor vs ceil)."""
     return write_pyramid_tiff(tmp_path / "odd.tif", 1001, 699, levels=4)
+
+
+class ReferenceMIL(nn.Module):
+    """FEATHER-shaped ABMIL stand-in: ``forward_features`` as in MIL-Lab (``log_dict['attention']`` before the
+    softmax), and a classification forward that must not be used."""
+
+    def __init__(self, in_dim: int):
+        super().__init__()
+        self.config = SimpleNamespace(in_dim=in_dim, embed_dim=512)
+        self.patch_embed = nn.Sequential(nn.Linear(in_dim, 512), nn.ReLU())
+        self.attention = nn.Sequential(nn.Linear(512, 32), nn.Tanh(), nn.Linear(32, 1))
+
+    def forward_features(self, features, return_attention=False):
+        patches = self.patch_embed(features)
+        logits = self.attention(patches).transpose(1, 2)
+        pooled = torch.bmm(logits.softmax(-1), patches).squeeze(1)
+        return pooled, {"attention": logits if return_attention else None}
+
+    def forward(self, *args, **kwargs):
+        raise AssertionError("Classification forward must not be used for slide aggregation")

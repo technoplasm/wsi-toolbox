@@ -18,7 +18,7 @@ from wsi_toolbox.presets.slide import SLIDE_PRESET_TILE_SOURCES
 from wsi_toolbox.presets.slide.feather import FEATHER_PRESETS, FeatherSlideEncoder
 from wsi_toolbox.utils.plot import normalize_attention_scores, render_attention_heatmap
 
-from .test_feather import ReferenceMIL
+from .conftest import ReferenceMIL
 from .test_titan_attention import ReferenceTitan
 
 

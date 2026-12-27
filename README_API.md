@@ -243,8 +243,7 @@ partial cache is removed.
 ### AggregateCommand
 
 Run a slide-level aggregator (`'titan'`, `'prism'`, `'feather-*'`) over tile features, writing
-`{tile_model}/aggregates/{slide_preset}/feature`. **CLI:** `wt aggregate` (`--slide-preset`, default `titan`). Slide
-presets are uv-only (not in the PyPI package).
+`{tile_model}/aggregates/{slide_preset}/feature`. **CLI:** `wt aggregate` (`--slide-preset`, default `titan`).
 
 | slide preset | tile source `(preset, output)` | slide feature |
 |---|---|---|
@@ -265,7 +264,7 @@ cmd(hdf5_path: str, *, on_progress=UNSET, should_cancel=None) -> AggregateResult
 automatically (raises when 0 or more than one group is compatible). The model runs in float32 on one device; the
 command calls `aggregate_slide(slide_preset, model, features, coords, patch_size_lv0)` (see Presets).
 
-A FEATHER preset raises `ValueError` for features of another tile encoder.
+A FEATHER preset raises `ValueError` for features of another tile encoder (`check_tile_source`, see Presets).
 
 `with_attention=True` (`'titan'`, `'feather-*'`; `ValueError` for `'prism'`) saves the attention over the patches in
 `{tile_model}/aggregates/{slide_preset}/attention`, from the forward pass that gives the embedding (layout in
@@ -497,7 +496,14 @@ PRESET_NORMALIZATION: dict[str, (mean, std)]
 PRESET_EXTRACT_FN: dict[str, Callable[[model, x], features]]
 # presets whose default features are not forward_features(x)[:, 0]: {'conch15_768', 'kaiko-midnight'}
 
-# Slide-level aggregators (uv-only)
+# Slide-level aggregators
+@dataclass(frozen=True)
+class SlidePreset:
+    module: str                                 # 'titan', 'prism' or 'feather': the module that runs the model
+    tile_sources: tuple[tuple[str, str], ...]   # accepted (tile preset, output) pairs
+    strict_sources: bool = False                # refuse other sources (FEATHER); the others only warn
+
+SLIDE_PRESETS: dict[str, SlidePreset]
 SLIDE_PRESET_NAMES: list[str]                           # ['titan', 'prism', 'feather-conch15', 'feather-uni', 'feather-uni2']
 SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]]
 # {'titan': (('conch15', 'proj'),), 'prism': (('virchow', 'concat'),), ...} — (tile preset, output) pairs
@@ -506,6 +512,8 @@ SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]]
 create_slide_preset_model(name: str)   # bare model (not on a device, not .eval()); 'prism' -> PerceiverResampler
 aggregate_slide(name: str, model, features, coords, patch_size_lv0: int) -> Tensor
 # (B, N, D) features, (B, N, 2) coords -> (B, D_slide); PRISM and FEATHER ignore coords / patch_size_lv0
+check_tile_source(grp: h5py.Group, slide_preset: str)  # ValueError if a strict_sources preset gets another source
+resolve_tile_model(hdf5_path: str, slide_preset: str, explicit: str | None = None) -> str
 ```
 
 PRISM (`wsi_toolbox.presets.slide.prism`) is only its Perceiver resampler, rebuilt in plain torch (the HF remote

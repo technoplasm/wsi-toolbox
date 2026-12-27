@@ -73,7 +73,8 @@ so it needs no `trust_remote_code` and runs with `HF_HUB_OFFLINE=1` once the wei
 
 FEATHER-24K is the pretrained ABMIL aggregator of [MIL-Lab](https://github.com/mahmoodlab/MIL-Lab), one model per tile
 encoder. The slide embedding is `forward_features`, before the classification head; coordinates are not used. Features
-of another encoder are refused, because the feature dim alone does not tell encoders apart.
+of another encoder are refused, because the feature dim alone does not tell encoders apart. Like TITAN, it loads with
+`trust_remote_code` (the model code in the HF repo; the MIL-Lab package is not needed), and runs in float32.
 
 ### Preset vs model
 
@@ -438,7 +439,7 @@ wt aggregate -i sample.h5 -M conch15_768
 # PRISM: scans for preset virchow, output concat (virchow_2560)
 wt aggregate -i sample.h5 --slide-preset prism
 
-# FEATHER: the variant of the tile encoder
+# FEATHER: one preset per tile encoder; scans for preset uni2, output cls
 wt aggregate -i sample.h5 --slide-preset feather-uni2
 ```
 

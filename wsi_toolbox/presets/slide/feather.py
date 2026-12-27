@@ -8,7 +8,7 @@ from huggingface_hub import snapshot_download
 from torch import nn
 from transformers import AutoModel
 
-from .titan import _apply_compat_patches
+from ._compat import apply_remote_code_compat_patches
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ def create_feather_model(preset: str):
     # the MIL-Lab package itself is not a dependency.
     # Its custom model uses the same Transformers 4.x initialization conventions
     # as TITAN, including the absence of post_init().
-    _apply_compat_patches()
+    apply_remote_code_compat_patches()
     # Transformers 4.x turns a remote repo's dots into Python package separators,
     # breaking imports such as `.mil_template` in `abmil.base.*`. A local HF
     # snapshot uses its dot-free commit directory as the dynamic package name.
@@ -116,7 +116,8 @@ def create_feather_model(preset: str):
     ]
     if any(problems.values()):
         raise RuntimeError(f"Incomplete FEATHER checkpoint for '{spec.hub_id}': {problems}")
-    return FeatherSlideEncoder(model, spec.feature_dim)
+    # from_pretrained keeps the checkpoint's dtype; the features come in float32 (as for the other slide presets)
+    return FeatherSlideEncoder(model.float(), spec.feature_dim)
 
 
 def aggregate(model: FeatherSlideEncoder, features: torch.Tensor, coords: torch.Tensor, patch_size_lv0: int):
