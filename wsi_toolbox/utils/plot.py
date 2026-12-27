@@ -1,5 +1,5 @@
 """
-Plotting utilities for 2D scatter plots and 1D violin plots
+Plotting utilities: 2D scatter plots, 1D violin plots and attention heatmaps over a slide thumbnail
 """
 
 import numpy as np
@@ -12,8 +12,8 @@ from ..common import _get_cluster_color
 def normalize_attention_scores(scores: np.ndarray, normalization: str = "percentile") -> np.ndarray:
     """Scale one head for display, leaving the original probabilities untouched."""
     scores = np.asarray(scores, dtype=np.float64)
-    if scores.ndim != 1 or not scores.size or not np.isfinite(scores).all():
-        raise ValueError("scores must be a nonempty, finite one-dimensional array")
+    if scores.ndim != 1 or not scores.size:
+        raise ValueError("scores must be a nonempty one-dimensional array")
     if normalization not in ("percentile", "minmax"):
         raise ValueError("normalization must be 'percentile' or 'minmax'")
     if np.ptp(scores) == 0:
@@ -44,8 +44,8 @@ def render_attention_heatmap(
     if not 0 <= alpha <= 1:
         raise ValueError("alpha must be between 0 and 1")
     coords = np.asarray(coords)
-    if coords.shape != (len(scores), 2) or not np.isfinite(coords).all():
-        raise ValueError("coords must be a finite (N, 2) array matching scores")
+    if coords.shape != (len(scores), 2):
+        raise ValueError("coords must be an (N, 2) array matching scores")
     if patch_size <= 0 or min(source_size) <= 0:
         raise ValueError("patch_size and source dimensions must be positive")
     values = normalize_attention_scores(scores, normalization)
@@ -72,9 +72,8 @@ def plot_attention_overview(
     layer: int | None,
     cmap_name: str = "jet",
     normalization: str = "percentile",
-    pool_label: str = "Pool",
 ):
-    """Make paper-style rows: original WSI followed by up to four head heatmaps."""
+    """Make paper-style rows: original WSI followed by up to four head heatmaps (``layer`` zero-based, as saved)."""
     heads_per_row = min(4, max(len(self_heatmaps), len(pool_heatmaps)))
     ncols = 1 + heads_per_row
     nrows = (len(self_heatmaps) + 3) // 4 + (len(pool_heatmaps) + 3) // 4
@@ -82,8 +81,8 @@ def plot_attention_overview(
     for ax in axes.flat:
         ax.set_axis_off()
     row = 0
-    self_label = "Self" if layer is None else f"Self L{layer + 1}"
-    for maps, prefix in ((self_heatmaps, self_label), (pool_heatmaps, pool_label)):
+    self_label = "Self" if layer is None else f"Self L{layer}"
+    for maps, prefix in ((self_heatmaps, self_label), (pool_heatmaps, "Pool")):
         for start in range(0, len(maps), 4):
             axes[row, 0].imshow(thumbnail)
             axes[row, 0].set_title("WSI")

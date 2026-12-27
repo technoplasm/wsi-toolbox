@@ -1,7 +1,8 @@
 """Slide-level aggregation presets (TITAN, PRISM, FEATHER).
 
 These take per-tile features (+ coordinates for TITAN) and produce a single slide-level vector:
-``model = create_slide_preset_model(name)`` then ``aggregate_slide(name, model, features, coords, patch_size_lv0)``.
+``model = create_slide_preset_model(name)`` then ``aggregate_slide(name, model, features, coords, patch_size_lv0)``
+(``aggregate_slide_with_attention`` also returns the attention over the patches, for TITAN and FEATHER).
 Each preset's module is imported on first use (TITAN and FEATHER pull in transformers).
 """
 
@@ -9,6 +10,7 @@ import logging
 from dataclasses import dataclass
 
 import h5py
+import numpy as np
 import torch
 
 from ..tile import canonical_tile_source
@@ -26,19 +28,23 @@ class SlidePreset:
             ``output`` attr existed is mapped with ``canonical_tile_source`` first, so the old
             ``preset="conch15_768"`` groups count as ("conch15", "proj").
         strict_sources: Refuse features of any other source (``check_tile_source``). The other presets only warn.
+        attention: ``aggregate_slide_with_attention`` gives the attention over the patches.
+        attention_layers: That attention is per layer (``layer`` selects one).
     """
 
     module: str
     tile_sources: tuple[tuple[str, str], ...]
     strict_sources: bool = False
+    attention: bool = False
+    attention_layers: bool = False
 
 
 SLIDE_PRESETS: dict[str, SlidePreset] = {
-    "titan": SlidePreset("titan", (("conch15", "proj"),)),
+    "titan": SlidePreset("titan", (("conch15", "proj"),), attention=True, attention_layers=True),
     "prism": SlidePreset("prism", (("virchow", "concat"),)),
-    "feather-conch15": SlidePreset("feather", (("conch15", "proj"),), strict_sources=True),
-    "feather-uni": SlidePreset("feather", (("uni", "cls"),), strict_sources=True),
-    "feather-uni2": SlidePreset("feather", (("uni2", "cls"),), strict_sources=True),
+    "feather-conch15": SlidePreset("feather", (("conch15", "proj"),), strict_sources=True, attention=True),
+    "feather-uni": SlidePreset("feather", (("uni", "cls"),), strict_sources=True, attention=True),
+    "feather-uni2": SlidePreset("feather", (("uni2", "cls"),), strict_sources=True, attention=True),
 }
 
 SLIDE_PRESET_NAMES = list(SLIDE_PRESETS)
@@ -118,6 +124,57 @@ def aggregate_slide(preset: str, model, features: torch.Tensor, coords: torch.Te
     else:
         from .feather import aggregate  # noqa: PLC0415
     return aggregate(model, features, coords, patch_size_lv0)
+
+
+def resolve_attention_layer(layer: int, num_layers: int) -> int:
+    """Zero-based index of ``layer`` (negative counts from the end, -1 is the last).
+
+    Raises:
+        ValueError: ``layer`` is outside ``-num_layers .. num_layers - 1``.
+    """
+    if not -num_layers <= layer < num_layers:
+        raise ValueError(f"layer must be between {-num_layers} and {num_layers - 1}")
+    return layer % num_layers
+
+
+def aggregate_slide_with_attention(
+    preset: str,
+    model,
+    features: torch.Tensor,
+    coords: torch.Tensor,
+    patch_size_lv0: int,
+    layer: int = -1,
+) -> tuple[torch.Tensor, dict[str, np.ndarray], dict[str, int]]:
+    """``aggregate_slide`` for one slide that also returns the attention over the patches, from the same forward pass.
+
+    Args:
+        preset: A slide preset with ``attention`` (TITAN, FEATHER).
+        model, features, coords, patch_size_lv0: As for ``aggregate_slide``, with B = 1.
+        layer: The layer of per-layer attention (TITAN's self-attention; zero-based, -1 is the last). Other presets
+            take only -1.
+
+    Returns:
+        ``(embedding, arrays, attrs)``: the embedding ``(1, D)`` as from ``aggregate_slide``; float32 arrays in the
+        order of ``features``, ``pool_attention`` ``(heads, N)`` for every preset (FEATHER: its ABMIL head, which sums
+        to 1) and for TITAN also ``self_attention`` ``(heads, N)`` (CLS token to the patches, in ``layer``) and the
+        CLS token's own weights ``self_cls_attention`` / ``pool_cls_attention`` ``(heads,)``; and ``attrs``, TITAN's
+        resolved ``layer`` and its ``num_layers`` (none for FEATHER).
+
+    Raises:
+        ValueError: The preset has no attention, ``layer`` does not apply to it, or B != 1.
+    """
+    spec = _get_preset(preset)
+    if not spec.attention:
+        raise ValueError(f"Slide preset '{preset}' has no attention over the patches")
+    if layer != -1 and not spec.attention_layers:
+        raise ValueError(f"Slide preset '{preset}' has no per-layer attention; layer must be -1")
+    if features.shape[0] != 1:
+        raise ValueError(f"Attention is computed for one slide at a time, got a batch of {features.shape[0]}")
+    if spec.module == "titan":
+        from .titan_attention import aggregate_with_attention  # noqa: PLC0415
+    else:
+        from .feather import aggregate_with_attention  # noqa: PLC0415
+    return aggregate_with_attention(model, features, coords, patch_size_lv0, layer)
 
 
 def resolve_tile_model(

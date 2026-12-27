@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import torch
 from huggingface_hub import snapshot_download
 from torch import nn
@@ -63,21 +64,17 @@ class FeatherSlideEncoder(nn.Module):
 
     @torch.inference_mode()
     def encode_slide_with_attention(self, features):
-        """Return the embedding, raw ABMIL logits and normalized pooling weights.
+        """Return the embedding and the ABMIL pooling weights, (B, 1, N) in input patch order (sum to 1 over N).
 
-        Attention has shape (B, 1, N), in input patch order. MIL-Lab's
-        log_dict['attention'] contains pre-softmax logits, not probabilities.
-        FEATHER has one pooling head and no CLS token.
+        MIL-Lab's log_dict['attention'] holds the logits before the softmax. FEATHER has one pooling head and no
+        CLS token.
         """
         slide_features, log_dict = self._forward_features(features, return_attention=True)
         logits = log_dict.get("attention")
-        n_patches = features.shape[-2]
-        expected = (slide_features.shape[0], 1, n_patches)
+        expected = (slide_features.shape[0], 1, features.shape[-2])
         if not isinstance(logits, torch.Tensor) or logits.shape != expected:
             raise RuntimeError(f"Expected FEATHER attention logits {expected}")
-        if not torch.isfinite(logits).all():
-            raise RuntimeError("FEATHER returned non-finite attention logits")
-        return slide_features, logits, logits.float().softmax(dim=-1)
+        return slide_features, logits.float().softmax(dim=-1)
 
 
 def create_feather_model(preset: str):
@@ -123,3 +120,11 @@ def create_feather_model(preset: str):
 def aggregate(model: FeatherSlideEncoder, features: torch.Tensor, coords: torch.Tensor, patch_size_lv0: int):
     """Run FEATHER's slide-level aggregation: (B, N, D) features -> (B, 512). Coordinates are ignored."""
     return model.encode_slide_from_patch_features(features, coords, patch_size_lv0)
+
+
+def aggregate_with_attention(
+    model: FeatherSlideEncoder, features: torch.Tensor, coords: torch.Tensor, patch_size_lv0: int, layer: int
+) -> tuple[torch.Tensor, dict[str, np.ndarray], dict[str, int]]:
+    """``aggregate_slide_with_attention`` for FEATHER (``coords``, ``patch_size_lv0`` and ``layer`` are unused)."""
+    slide_features, weights = model.encode_slide_with_attention(features)
+    return slide_features, {"pool_attention": weights[0].cpu().numpy()}, {}

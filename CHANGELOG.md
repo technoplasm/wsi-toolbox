@@ -6,12 +6,23 @@
 
 - Slide presets `feather-conch15` / `feather-uni` / `feather-uni2`: MIL-Lab's pretrained FEATHER-24K ABMIL aggregators
   (512-dim embedding before the classification head) for `conch15` proj, `uni` and `uni2` features. Features of another
-  encoder are refused.
+  encoder are refused. They load with `trust_remote_code` and run in float32 whatever the checkpoint's dtype.
 - `AggregateCommand(with_attention=True)` / `wt aggregate --with-attention [--attention-layer N]`: saves the attention
-  over the patches (TITAN: CLS self-attention and the contrastive pooler; FEATHER: the ABMIL head) next to the
-  embedding, from the same forward pass.
-- `PreviewAttentionCommand` / `wt preview-attention`: heatmaps of the saved attention over the slide thumbnail, one
+  over the patches (TITAN: CLS self-attention of one layer and the contrastive pooler; FEATHER: the ABMIL pooling
+  weights) next to the embedding, from the same forward pass (`aggregate_slide_with_attention`).
+- `PreviewAttentionCommand` / `wt preview-attention`: heatmaps of the saved attention over the WSI thumbnail, one
   image per head and overview sheets. Loads no model.
+- `wsi_toolbox.presets.slide.SLIDE_PRESETS`: what each slide preset accepts and supports (`SlidePreset`);
+  `SLIDE_PRESET_NAMES` and `SLIDE_PRESET_TILE_SOURCES` are derived from it and unchanged.
+
+### Fixed
+
+- The `latent` output now holds every patch token after the CLS token and the registers (`num_prefix_tokens`). It
+  took the last `k`² tokens with `k = patch_embed.proj.kernel_size` (the pixel size of a token), which is right only
+  when the tile is `k` tokens wide (16 px tokens at 256 px, 14 px tokens at 196 px); otherwise tokens were lost or the
+  CLS token and registers came in, without a warning (UNI2 at its default 256 px: the last 196 of 361).
+  `latent_features` written in such a setting need extracting again (`-O`); for UNI2 at 256 px they grow about 1.84x.
+  A custom model with register tokens must expose `num_prefix_tokens`.
 
 ## 0.8.1 (2026-11-19)
 

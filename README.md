@@ -463,7 +463,10 @@ wt aggregate -i sample.h5 --with-attention                       # last layer; -
 wt aggregate -i sample.h5 --slide-preset feather-uni2 --with-attention
 ```
 
-An embedding saved without attention is computed again together with it. Another layer than the saved one needs `-O`, and `-O` without `--with-attention` removes the saved attention.
+An embedding saved without attention is computed again together with it. Another layer than the saved one needs `-O`,
+and `-O` without `--with-attention` removes the saved attention. TITAN itself drops all-zero feature rows (as
+background) and sums patches that fall into one grid cell; `--with-attention` refuses such inputs instead, since the
+attention could not be mapped back to the patches (features from `wt extract` normally have neither).
 
 ---
 
@@ -559,26 +562,27 @@ result = cmd(['sample.h5'])
 
 ### preview-attention
 
-Draw the attention saved by `wt aggregate --with-attention`. No model is loaded and the HDF5 file is only read, so
-display settings can be changed without running the model again.
+Draw the attention saved by `wt aggregate --with-attention` over the slide thumbnail. **Requires the WSI** (`--wsi`,
+or the one with the same stem next to the file). No model is loaded and the HDF5 file is only read, so display
+settings can be changed without running the model again.
 
 | CLI | Python |
 |-----|--------|
 | `wt preview-attention -i sample.h5` | `PreviewAttentionCommand()('sample.h5')` |
 
 ```bash
-wt preview-attention -i sample.h5 -o out/attention
+wt preview-attention -i sample.h5 -o out/attention --thumbnail-size 2048
 wt preview-attention -i sample.h5 --slide-preset feather-uni2 --cmap viridis --normalization minmax
 ```
 
 - TITAN: 12 self-attention heads (CLS token to patches, in the layer chosen at `aggregate`) and 8 heads of the
   contrastive pooler: `self_head_XX.png`, `pool_head_XX.png`, `self_overview.png`, `pool_overview.png`.
-- FEATHER: its single ABMIL head: `pool_head_01.png`, `overview.png`.
-- `thumbnail.png` and `metadata.json` (preset, layer, display settings) are written next to them.
+- FEATHER: its single ABMIL head: `pool_head_01.png`, `pool_overview.png`.
+- `thumbnail.png` (the slide without the heatmap) is written next to them.
 
 The colors are scaled per head, by percentile rank unless `--normalization minmax`; they are not comparable between
-heads. These are aggregation weights, not an attribution to a class. The thumbnail comes from the WSI (`--wsi`, or the
-one next to the file), else from `cache/{patch_size}`.
+heads. These are aggregation weights, not an attribution to a class. In the overview sheets the layer is zero-based, as
+`--attention-layer`.
 
 ---
 
@@ -777,11 +781,11 @@ Features are stored under `{model}/`. `model` (the storage key) defaults to the 
 ├── aggregates/                # slide-level aggregator outputs
 │   └── {slide_preset}/
 │       ├── feature            # [D_slide]
-│       └── attention/         # optional (--with-attention); attrs: patch_size, layer (TITAN)
+│       └── attention/         # optional (--with-attention); attrs: patch_size, mpp, level_used (as the tile
+│                              #   group), TITAN also layer (zero-based) and num_layers
 │           ├── coordinates         # [N, 2] the patches the scores belong to
 │           ├── self_attention      # [12, N] TITAN; the CLS token's own weight is in self_cls_attention [12]
-│           ├── pool_attention      # [8, N] TITAN (pool_cls_attention [8]), [1, N] FEATHER (sums to 1)
-│           └── pool_attention_logits  # [1, N] FEATHER, before the softmax
+│           └── pool_attention      # [8, N] TITAN (pool_cls_attention [8]), [1, N] FEATHER (sums to 1)
 └── {namespace}/               # analysis results (see below)
 ```
 

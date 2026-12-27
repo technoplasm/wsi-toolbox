@@ -157,3 +157,66 @@ class ReferenceMIL(nn.Module):
 
     def forward(self, *args, **kwargs):
         raise AssertionError("Classification forward must not be used for slide aggregation")
+
+
+class ReferenceAttention(nn.Module):
+    """TITAN-shaped self-attention (fused qkv, 12 heads of 2 dims) that keeps its full weights for comparison."""
+
+    def __init__(self):
+        super().__init__()
+        self.num_heads = 12
+        self.qkv = nn.Linear(24, 72)
+        self.q_norm = nn.Identity()
+        self.k_norm = nn.Identity()
+        self.proj = nn.Linear(24, 24)
+
+    def forward(self, x, attn_bias):
+        q, k, v = self.qkv(x).reshape(1, x.shape[1], 3, 12, 2).permute(2, 0, 3, 1, 4).unbind(0)
+        self.reference_weights = ((q @ k.transpose(-2, -1)) / (2**0.5) + attn_bias).softmax(-1)
+        return self.proj((self.reference_weights @ v).transpose(1, 2).reshape_as(x))
+
+
+class ReferencePool(nn.Module):
+    """TITAN-shaped single-query contrastive pooler (8 heads) that keeps its full weights for comparison."""
+
+    def __init__(self):
+        super().__init__()
+        self.query = nn.Parameter(torch.randn(1, 24))
+        self.attn = nn.MultiheadAttention(24, 8)
+        self.norm = nn.LayerNorm(24)
+
+    def forward(self, x):
+        keys = self.norm(x).transpose(0, 1)
+        result, self.reference_weights = self.attn(
+            self.query.unsqueeze(1), keys, keys, need_weights=True, average_attn_weights=False
+        )
+        return result.transpose(0, 1).squeeze(1)
+
+
+class ReferenceTitan(nn.Module):
+    """TITAN stand-in with the module layout ``extract_titan_attention`` hooks (2 layers, 24 dims)."""
+
+    def __init__(self):
+        super().__init__()
+        self.vision_encoder = nn.Module()
+        self.vision_encoder.blocks = nn.Module()
+        self.vision_encoder.blocks.modules_list = nn.ModuleList(
+            [nn.ModuleDict({"attn": ReferenceAttention()}), nn.ModuleDict({"attn": ReferenceAttention()})]
+        )
+        self.vision_encoder.attn_pool_type = "parallel"
+        self.vision_encoder.attn_pool_contrastive = ReferencePool()
+        self.fail_after_self = False
+
+    def encode_slide_from_patch_features(self, features, coords, patch_size):
+        # Token order as in TITAN's preprocess_features (vision_transformer.py of MahmoodLab/TITAN): the (x, y) grid
+        # flattened x-major after shifting to the smallest coordinate
+        grid = (coords[0] - coords[0].amin(0)) // patch_size
+        order = torch.argsort(grid[:, 0] * (grid[:, 1].amax() + 1) + grid[:, 1])
+        x = torch.cat([torch.ones(1, 1, 24), features[:, order]], dim=1)
+        # Include a nonzero CLS bias so tests catch omission of the supplied bias.
+        bias = torch.arange(12 * x.shape[1] ** 2).reshape(1, 12, x.shape[1], x.shape[1]) * 0.001
+        for block in self.vision_encoder.blocks.modules_list:
+            x = x + block["attn"](x, attn_bias=bias)
+        if self.fail_after_self:
+            raise RuntimeError("inference failed")
+        return self.vision_encoder.attn_pool_contrastive(x)

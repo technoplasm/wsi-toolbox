@@ -267,9 +267,12 @@ command calls `aggregate_slide(slide_preset, model, features, coords, patch_size
 A FEATHER preset raises `ValueError` for features of another tile encoder (`check_tile_source`, see Presets).
 
 `with_attention=True` (`'titan'`, `'feather-*'`; `ValueError` for `'prism'`) saves the attention over the patches in
-`{tile_model}/aggregates/{slide_preset}/attention`, from the forward pass that gives the embedding (layout in
-README.md). `attention_layer` is TITAN's self-attention layer, zero-based. A file with only the embedding is computed
-again; saved attention of another layer raises `ValueError` unless `overwrite=True`.
+`{tile_model}/aggregates/{slide_preset}/attention`, from the forward pass that gives the embedding
+(`aggregate_slide_with_attention`, see Presets; layout in README.md). `attention_layer` is TITAN's self-attention layer,
+zero-based (-1: the last). A file with only the embedding is computed again; saved attention of another layer raises
+`ValueError` unless `overwrite=True`. `overwrite=True` without `with_attention` removes the saved attention, since it no
+longer belongs to the embedding. TITAN with `with_attention` refuses all-zero feature rows and patches in one grid cell
+(TITAN itself drops the former and sums the latter).
 
 ### ClusteringCommand
 
@@ -347,20 +350,25 @@ wt.PreviewLatentClusterCommand(...)(hdf5_path, alpha=0.5)
 
 ### PreviewAttentionCommand
 
-Heatmaps of the attention saved by `AggregateCommand(with_attention=True)`. Loads no model; the file is only read.
-**CLI:** `wt preview-attention`.
+Heatmaps of the attention saved by `AggregateCommand(with_attention=True)` over the slide thumbnail. Loads no model;
+the HDF5 file is only read, and the thumbnail comes from the WSI. **CLI:** `wt preview-attention`.
 
 ```python
-wt.PreviewAttentionCommand(tile_model: str | None = None,       # None -> the only group with saved attention
+wt.PreviewAttentionCommand(slide_preset='titan',             # 'titan' or 'feather-*'
+                           tile_model: str | None = None,    # None -> the only group with saved attention
                            cmap='jet', alpha=0.5, normalization='percentile',   # or 'minmax'
-                           size=1024, overwrite=False, slide_preset='titan')
+                           thumbnail_size=1024, overwrite=False)               # longest side of the thumbnail
 cmd(hdf5_path: str, output_dir=None, wsi_path=None, *, on_progress=UNSET, should_cancel=None) -> PreviewAttentionResult
 ```
 
-`PreviewAttentionResult`: `output_dir`, `overview_path`, `self_overview_path` (None for FEATHER), `pool_overview_path`,
-`thumbnail_path`, `hdf5_path`, `attention_path`, `n_patches`, `self_heads`, `pool_heads`, `layer`, `slide_preset`. A
-non-empty output directory needs `overwrite=True`. `{tile_model}/thumbnail` (RGB, attr `source_size=(width, height)` in
-the units of the coordinates) is used when there is no WSI, before the patch cache.
+`output_dir=None` writes to `{stem}_{slide_preset}_attention` next to the file; a non-empty output directory needs
+`overwrite=True`. `wsi_path=None` takes the WSI with the same stem next to the file (`find_wsi_for_h5`), else raises
+`FileNotFoundError`. Progress phases: "Loading attention" -> "Rendering heads" (one step per head) -> "Writing
+overview".
+
+`PreviewAttentionResult`: `slide_preset`, `tile_model`, `attention_path`, `hdf5_path`, `output_dir`,
+`self_overview_path` (None for FEATHER), `pool_overview_path`, `thumbnail_path`, `n_patches`, `self_heads`,
+`pool_heads`, `layer` (TITAN's, zero-based; None for FEATHER).
 
 ### ShowCommand
 
@@ -502,6 +510,8 @@ class SlidePreset:
     module: str                                 # 'titan', 'prism' or 'feather': the module that runs the model
     tile_sources: tuple[tuple[str, str], ...]   # accepted (tile preset, output) pairs
     strict_sources: bool = False                # refuse other sources (FEATHER); the others only warn
+    attention: bool = False                     # aggregate_slide_with_attention works (TITAN, FEATHER)
+    attention_layers: bool = False              # that attention is per layer (TITAN)
 
 SLIDE_PRESETS: dict[str, SlidePreset]
 SLIDE_PRESET_NAMES: list[str]                           # ['titan', 'prism', 'feather-conch15', 'feather-uni', 'feather-uni2']
@@ -512,6 +522,11 @@ SLIDE_PRESET_TILE_SOURCES: dict[str, tuple[tuple[str, str], ...]]
 create_slide_preset_model(name: str)   # bare model (not on a device, not .eval()); 'prism' -> PerceiverResampler
 aggregate_slide(name: str, model, features, coords, patch_size_lv0: int) -> Tensor
 # (B, N, D) features, (B, N, 2) coords -> (B, D_slide); PRISM and FEATHER ignore coords / patch_size_lv0
+aggregate_slide_with_attention(name: str, model, features, coords, patch_size_lv0: int, layer: int = -1)
+# -> (embedding (1, D_slide), {dataset: float32 array}, {attr: int}); B = 1, presets with attention (TITAN, FEATHER).
+# Arrays in the order of the features: pool_attention (heads, N) for both; TITAN also self_attention (heads, N) of
+# `layer` and the CLS token's own weights self_cls_attention / pool_cls_attention (heads,). Attrs: TITAN layer, num_layers
+resolve_attention_layer(layer: int, num_layers: int) -> int   # -1 -> num_layers - 1; ValueError outside the range
 check_tile_source(grp: h5py.Group, slide_preset: str)  # ValueError if a strict_sources preset gets another source
 resolve_tile_model(hdf5_path: str, slide_preset: str, explicit: str | None = None) -> str
 ```

@@ -2,8 +2,11 @@
 
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 import torch.nn.functional as F
+
+from . import resolve_attention_layer
 
 
 @dataclass
@@ -14,6 +17,7 @@ class TitanAttention:
     self_cls_attention: torch.Tensor
     pool_cls_attention: torch.Tensor
     layer: int  # zero-based, resolved index
+    num_layers: int
 
 
 def _attention_row(q: torch.Tensor, k: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
@@ -37,6 +41,9 @@ def extract_titan_attention(
     Inputs describe one slide, with shapes (N, D) and (N, 2). Raw probabilities
     retain the CLS mass; patch probabilities therefore need not sum to one.
     Hooks only observe inputs: the model's normal forward and output are unchanged.
+
+    TITAN itself drops all-zero feature rows (as background) and sums patches that fall into the same grid cell;
+    both would break the mapping back to the input patches, so they are refused here.
     """
     if model.training:
         raise ValueError("TITAN attention extraction requires model.eval()")
@@ -44,8 +51,6 @@ def extract_titan_attention(
         raise ValueError("features must be a nonempty (N, D) tensor")
     if coords.shape != (features.shape[0], 2) or patch_size <= 0:
         raise ValueError("coords must have shape (N, 2), and patch_size must be positive")
-    if not torch.isfinite(features).all() or not torch.isfinite(coords).all():
-        raise ValueError("features and coordinates must be finite")
     if not features.ne(0).any(dim=1).all():
         raise ValueError("All-zero patch features are removed as background by TITAN; remove these rows first")
 
@@ -58,9 +63,7 @@ def extract_titan_attention(
 
     vision = model.vision_encoder
     blocks = vision.blocks.modules_list
-    if not -len(blocks) <= layer < len(blocks):
-        raise ValueError(f"layer must be between {-len(blocks)} and {len(blocks) - 1}")
-    layer %= len(blocks)
+    layer = resolve_attention_layer(layer, len(blocks))
     if vision.attn_pool_type != "parallel":
         raise ValueError("Patch attention requires TITAN's parallel attentional poolers")
     pool = vision.attn_pool_contrastive
@@ -102,11 +105,11 @@ def extract_titan_attention(
         for handle in handles:
             handle.remove()
 
+    if set(captured) != {"self", "pool"}:
+        raise RuntimeError("TITAN did not execute the expected attention modules")
     for name, weights in captured.items():
         if weights.shape[1] != features.shape[0] + 1:
             raise RuntimeError(f"Unexpected {name} token count: {weights.shape[1]}")
-    if set(captured) != {"self", "pool"}:
-        raise RuntimeError("TITAN did not execute the expected attention modules")
     return TitanAttention(
         slide_embedding=embedding,
         self_attention=captured["self"][:, 1:][:, inverse_order],
@@ -114,4 +117,15 @@ def extract_titan_attention(
         self_cls_attention=captured["self"][:, 0],
         pool_cls_attention=captured["pool"][:, 0],
         layer=layer,
+        num_layers=len(blocks),
     )
+
+
+def aggregate_with_attention(
+    model, features: torch.Tensor, coords: torch.Tensor, patch_size_lv0: int, layer: int
+) -> tuple[torch.Tensor, dict[str, np.ndarray], dict[str, int]]:
+    """``aggregate_slide_with_attention`` for TITAN: (1, N, D) features and (1, N, 2) coords."""
+    result = extract_titan_attention(model, features[0], coords[0], patch_size_lv0, layer=layer)
+    names = ("self_attention", "pool_attention", "self_cls_attention", "pool_cls_attention")
+    arrays = {name: getattr(result, name).numpy() for name in names}
+    return result.slide_embedding, arrays, {"layer": result.layer, "num_layers": result.num_layers}
